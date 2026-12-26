@@ -1,0 +1,18 @@
+{
+  "pricer_config": {
+    "name": "0",
+    "fair_price_mode": "MID",
+    "products": [
+      "KRW-BTC:spot"
+    ],
+    "broadcast_host_address": "0.0.0.0",
+    "broadcast_port": 8888,
+    "publish_host_address": "0.0.0.0",
+    "publish_port": 8889,
+    "publish_interval_ms": 20,
+    "timezone_minute_offset": 540,
+    "market_end_intraday_minute": -1,
+    "no_pricer_log": true,
+    "log_path": "logs/pricer/pricer.log"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "market_config": {
+    "name": "0",
+    "exchange": "bithumb",
+    "min_tick_size": 0.0001,
+    "default_lot_size": 0.0001,
+    "short_sell_unable": true
+  }
+}

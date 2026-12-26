@@ -110,6 +110,15 @@ struct ExecutionData {
     std::optional<double> order_qty = std::nullopt;
     std::optional<double> execute_price = std::nullopt;
     std::optional<double> execute_qty = std::nullopt;
+    // Left empty by an exchange (or an event) that does not say. `cum_execute_qty` is
+    // the order's total filled so far, this fill included, so a consumer can tell that
+    // it missed one; it can come with any event about the order. `fee` is what this fill cost, in `fee_asset`.
+    std::optional<double> cum_execute_qty = std::nullopt;
+    bool is_order_filled = false;   // this fill completed the order; not every venue says
+    std::optional<double> fee = std::nullopt;
+    std::string fee_asset = "";
+    std::optional<bool> is_maker = std::nullopt;
+    std::optional<int64_t> server_tstamp_ms = std::nullopt;   // see OrderbookData
 };
 struct ExecutionMsg {
     std::string feed = "execution";
@@ -126,6 +135,9 @@ struct ExecutionMsg {
 struct PositionData {
     std::optional<double> balance = std::nullopt;
     std::optional<double> available_balance = std::nullopt;
+    // Set on the one asset update that books a funding payment: the amount, positive
+    // when received. The payment is already inside `balance`.
+    std::optional<double> funding_fee = std::nullopt;
 };
 struct PositionMsg {
     std::string feed = "position";
@@ -146,6 +158,7 @@ struct PositionMsg {
 struct ProductInfoData {
     std::optional<double> tick_size = std::nullopt;
     std::optional<double> lot_size = std::nullopt;
+    std::optional<double> min_notional = std::nullopt;   // smallest order value, quote ccy
 };
 struct ProductInfoMsg {
     std::string feed = "product_info";
@@ -174,6 +187,20 @@ struct FairPriceMsg {
     std::string feed = "fair_price";
     std::string product = "";
     FairPriceData fair_price_data = {};
+};
+
+// Whether one of the listener's own sockets to the venue is up, sent on every change and
+// to each new subscriber. A trader's link to the listener stays healthy while the
+// listener's user stream is down, and fills are then missed in silence, so a trader that
+// must not quote blind needs to be told.
+struct VenueStatusData {
+    std::string connection = "";   // e.g. "binance_user"
+    bool opened = false;
+};
+struct VenueStatusMsg {
+    std::string feed = "venue_status";
+    std::string product = "";
+    VenueStatusData venue_status_data = {};
 };
 
 // Used for glaze partial read to classify an incoming TCP line by feed.

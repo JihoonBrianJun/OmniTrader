@@ -21,6 +21,7 @@ list(REMOVE_ITEM OMNI_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/listener_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/pricer_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/trader_main.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/cross_trader_main.cpp
 )
 
 add_library(omni_core STATIC ${OMNI_CORE_SOURCES})
@@ -48,3 +49,6 @@ target_link_libraries(pricer PRIVATE omni_core)
 
 add_executable(trader src/trader_main.cpp)
 target_link_libraries(trader PRIVATE omni_core)
+
+add_executable(cross_trader src/cross_trader_main.cpp)
+target_link_libraries(cross_trader PRIVATE omni_core)

@@ -38,11 +38,13 @@ struct MarketDataResponse {
         Execution,
         Position,
         ProductInfo,
+        VenueStatus,
         Error
     } feed;
     std::string product;   // for an asset position this carries the asset (e.g. "USDC")
     std::variant<
-        OrderbookData, TradeData, ExecutionData, PositionData, ProductInfoData
+        OrderbookData, TradeData, ExecutionData, PositionData, ProductInfoData,
+        VenueStatusData
     > data;
 };
 

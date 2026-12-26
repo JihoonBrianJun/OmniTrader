@@ -2,6 +2,7 @@
 
 #include <string>
 #include <atomic>
+#include <map>
 #include <memory>
 #include <thread>
 #include <type_traits>
@@ -114,6 +115,10 @@ class BaseWebsocketClient : public websocketpp::client<Config> {
         std::atomic<bool> connecting_, opened_, awaiting_pong_, destroying_;
         int ping_interval_sec_;
         std::string sni_host_;
+        // Extra headers for the opening handshake, for venues that authenticate the
+        // socket there (Bithumb) rather than in the URL or a login message. A subclass
+        // fills this in before calling init_connection.
+        std::map<std::string, std::string> handshake_headers_;
         std::shared_ptr<boost::asio::steady_timer> ping_timer_;
 
         virtual void notify_websocket_status() = 0;
@@ -199,6 +204,9 @@ class BaseWebsocketClient : public websocketpp::client<Config> {
 
             try {
                 connection_hdl_ = conn->get_handle();
+                for (const auto& [key, value] : handshake_headers_) {
+                    conn->append_header(key, value);
+                }
                 this->connect(conn);
             } catch (...) {
                 LOG_WARNING(logger_, "Unexpected failed to init connection");

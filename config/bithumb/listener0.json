@@ -1,0 +1,24 @@
+{
+  "listener_config": {
+    "name": "0",
+    "exchange": "bithumb",
+    "market_type": "spot",
+    "domain_type": "real",
+    "products": [
+      "KRW-BTC:spot",
+      "BTC:asset",
+      "KRW:asset"
+    ],
+    "orderbook_levels": 15,
+    "broadcast_host_address": "0.0.0.0",
+    "broadcast_port": 8888,
+    "products_db_base_path": "products",
+    "orderbook_save_path": "logs/orderbook_record",
+    "trade_save_path": "logs/trade_record",
+    "no_orderbook_log": true,
+    "no_public_trade_log": true,
+    "timezone_minute_offset": 540,
+    "market_end_intraday_minute": -1,
+    "log_path": "logs/listener/listener.log"
+  }
+}

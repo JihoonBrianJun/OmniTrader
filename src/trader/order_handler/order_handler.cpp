@@ -11,6 +11,7 @@
 
 #include "trader/order_gateway/kis/order_gateway.hpp"
 #include "trader/order_gateway/binance/order_gateway.hpp"
+#include "trader/order_gateway/bithumb/order_gateway.hpp"
 
 
 namespace Omni::Trader {
@@ -31,6 +32,11 @@ static std::string csv_safe(const std::string& text) {
 }
 
 
+// Slack for deciding that a sum of fills has reached a whole number of lots, so that
+// floating-point error cannot leave a filled order one lot short of done.
+static constexpr double LOT_EPSILON = 1e-6;
+
+
 static std::unique_ptr<Omni::OrderGateway::IOrderGateway> create_order_gateway(
     const TraderConfig& config, quill::Logger* logger
 ) {
@@ -38,6 +44,8 @@ static std::unique_ptr<Omni::OrderGateway::IOrderGateway> create_order_gateway(
         return std::make_unique<Omni::Binance::BinanceOrderGateway>(config, logger);
     } else if (config.exchange == "kis") {
         return Omni::KIS::create_kis_order_gateway(config, logger);
+    } else if (config.exchange == "bithumb") {
+        return std::make_unique<Omni::Bithumb::BithumbOrderGateway>(config, logger);
     }
     throw std::runtime_error(fmt::format("Unsupported exchange: {}", config.exchange));
 }
@@ -157,7 +165,8 @@ double OrderHandler::to_double_qty(int32_t qty_in_lots) const {
 
 
 bool snap_to_product_grid(
-    const Omni::ProductInfoData& info, bool /*is_bid*/, double& price, double& qty
+    const Omni::ProductInfoData& info, bool /*is_bid*/, double& price, double& qty,
+    Omni::TickFunc tick_func
 ) {
     // Round to the nearest grid point, for price and quantity alike: the aim is the
     // order the strategy actually asked for, and directional rounding would bias
@@ -168,8 +177,8 @@ bool snap_to_product_grid(
     // A field the listener did not publish leaves that dimension on the global grid,
     // which is the correct behaviour for an exchange with no per-product grid to
     // publish (KIS) as well as for the window before the first product_info arrives.
-    if (info.tick_size.has_value() && info.tick_size.value() > 0.0) {
-        double tick = info.tick_size.value();
+    double tick = tick_func ? tick_func(price) : info.tick_size.value_or(0.0);
+    if (tick > 0.0) {
         price = std::round(price / tick) * tick;
     }
     // A non-positive price is never a valid limit -- drop it rather than hand it to
@@ -371,10 +380,16 @@ void OrderHandler::on_execution(const std::string& product, const ExecutionData&
                 }
             }
         } else if (data.is_executed && data.execute_qty.value_or(0.0) > 0) {
-            auto exec_qty_in_lots = to_qty_in_lots(data.execute_qty.value_or(0.0));
             if (have_cid) {
                 auto& order = state.outstanding_orders[cid];
-                order.qty_in_lots -= exec_qty_in_lots;
+                // Only whole lots come off, and the fraction is carried to the next
+                // fill. Rounding each fill on its own would lose the small ones, or
+                // count an order as finished while part of it is still working, on a
+                // venue whose fills are not multiples of our lot (Bithumb).
+                order.fill_carry_in_lots += data.execute_qty.value() / default_lot_size_;
+                auto whole_lots = std::floor(order.fill_carry_in_lots + LOT_EPSILON);
+                order.fill_carry_in_lots -= whole_lots;
+                order.qty_in_lots -= static_cast<int32_t>(whole_lots);
                 if (order.qty_in_lots <= 0) {
                     // Fully filled: the order is gone, so any request still in flight
                     // for it can no longer be answered in a way that clears the wait --
@@ -392,7 +407,14 @@ void OrderHandler::on_execution(const std::string& product, const ExecutionData&
                 }
             }
             if (data.update_position_on_fill) {
-                state.position_in_lots += data.is_bid ? exec_qty_in_lots : -exec_qty_in_lots;
+                // Summed unrounded for the same reason, then truncated toward zero: a
+                // position rounded up would have the flatten sell more than was bought.
+                auto fill_in_lots = data.execute_qty.value() / default_lot_size_;
+                state.position_in_lots_exact += data.is_bid ? fill_in_lots : -fill_in_lots;
+                state.position_in_lots = static_cast<int32_t>(std::trunc(
+                    state.position_in_lots_exact
+                    + std::copysign(LOT_EPSILON, state.position_in_lots_exact)
+                ));
             }
             LOG_INFO(
                 logger_, "[Fill] {} order_no={} is_bid={} px={} qty={}",
@@ -624,6 +646,7 @@ void OrderHandler::on_position(const std::string& product, const PositionData& d
     auto it = product_states_.find(product);
     if (it != product_states_.end()) {
         it->second.position_in_lots = to_qty_in_lots(data.balance.value());
+        it->second.position_in_lots_exact = data.balance.value() / default_lot_size_;
     }
     LOG_INFO(logger_, "[Position] {} balance={}", product, data.balance.value());
 }
@@ -760,6 +783,8 @@ void OrderHandler::process_market_data(const MarketDataResponse& response) {
             break;
         case MarketDataResponse::Feed::ProductInfo:
             on_product_info(response.product, std::get<ProductInfoData>(response.data));
+            break;
+        case MarketDataResponse::Feed::VenueStatus:
             break;
         case MarketDataResponse::Error:
             break;
@@ -954,7 +979,9 @@ void OrderHandler::submit_place(
     double price = to_double_price(price_in_min_ticks);
     double qty = to_double_qty(qty_in_lots);
     if (is_limit) {
-        if (!snap_to_product_grid(state.product_info, is_bid, price, qty)) {
+        if (!snap_to_product_grid(
+                state.product_info, is_bid, price, qty, market_config_.tick_func
+            )) {
             LOG_INFO(
                 logger_, "[Order Place] {} is_bid={} px={} skipped: qty rounds to zero on product grid",
                 product, is_bid, price
@@ -1004,7 +1031,10 @@ void OrderHandler::submit_place(
         .qty = qty,
         .product = product,
         .cid = cid,
-        .reduce_only = reduce_only
+        .reduce_only = reduce_only,
+        .ref_price = is_limit ? 0.0 : std::max(0.0, to_double_price(
+            is_bid ? state.l1.bask_price_in_min_ticks : state.l1.bbid_price_in_min_ticks
+        ))
     };
     // A market order carries no price, so the record gets NaN rather than the 0.0 the
     // gateways send in its place.

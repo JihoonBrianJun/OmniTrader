@@ -59,6 +59,16 @@ class MarketListener {
         long last_user_state_publish_ms_ = 0;
         bool should_publish_user_state();
 
+        // Periodic user-state snapshot (--user_state_refresh_sec), on the same context.
+        std::unique_ptr<boost::asio::steady_timer> user_state_timer_;
+        void schedule_user_state_refresh();
+
+        // Last known state of each adapter socket, replayed to new subscribers. Written on
+        // the listen() thread, read on the product-info one.
+        std::mutex venue_status_mutex_;
+        std::map<std::string, bool> venue_status_;
+        void broadcast_venue_status(const std::string& connection, bool opened);
+
         void start_tcp_server();
         void start_product_info_refresh();
         void schedule_product_info_refresh();

@@ -302,6 +302,7 @@ void BinanceListener::publish_product_info() {
         msg.product = product;
         msg.product_info_data.tick_size = f.tick_size;
         msg.product_info_data.lot_size = f.step_size;
+        if (f.min_notional > 0.0) msg.product_info_data.min_notional = f.min_notional;
         event_queue_->enqueue(std::move(msg));
     }
 }
@@ -403,8 +404,19 @@ void BinanceListener::publish_user_state() {
     // subscription, since a trader that connects between two changes has nothing
     // else to learn its open position from. Per configured category.
     if (!futures_products_.empty()) {
-        for (auto& msg : rest_client_->fetch_positions()) {   // positionRisk
-            event_queue_->enqueue(std::move(msg));
+        auto positions = rest_client_->fetch_positions();   // positionRisk
+        if (positions) {
+            // The venue lists open positions only. Say zero for the rest: a trader that
+            // holds a stale non-zero count has no other way to learn it is flat.
+            for (const auto& product : futures_products_) {
+                Omni::PositionMsg msg;
+                msg.product = product;
+                msg.position_data.balance = 0.0;
+                for (const auto& open : *positions) {
+                    if (open.product == product) msg = open;
+                }
+                event_queue_->enqueue(std::move(msg));
+            }
         }
     }
     if (!asset_products_.empty()) {
@@ -527,6 +539,7 @@ void BinanceListener::handle_user_payload(const std::string& payload) {
 
             double orig_qty = sd(o.q);
             double cum_filled = sd(o.z);
+            d.cum_execute_qty = cum_filled;
 
             if (o.x == "NEW") {
                 d.is_accept_data = true;
@@ -542,6 +555,11 @@ void BinanceListener::handle_user_payload(const std::string& payload) {
                 d.is_executed = true;
                 d.execute_price = sd(o.L);
                 d.execute_qty = sd(o.l);
+                d.is_order_filled = (o.X == "FILLED");
+                d.fee = sd(o.n);
+                d.fee_asset = o.N;
+                d.is_maker = o.m;
+                if (o.T > 0) d.server_tstamp_ms = o.T;
             } else {
                 return;   // CALCULATED / AMENDMENT / etc. not modeled yet
             }
@@ -556,6 +574,7 @@ void BinanceListener::handle_user_payload(const std::string& payload) {
                 // Stream carries wallet balance ("wb") but not availableBalance;
                 // the trader keeps the last snapshot's available until next snapshot.
                 msg.position_data.balance = sd(b.wb);
+                if (update.a.m == "FUNDING_FEE") msg.position_data.funding_fee = sd(b.bc);
                 event_queue_->enqueue(std::move(msg));
             }
             for (const auto& p : update.a.P) {

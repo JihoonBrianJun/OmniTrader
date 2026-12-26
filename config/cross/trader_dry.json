@@ -1,0 +1,25 @@
+{
+  "cross_config": {
+    "name": "0",
+    "mode": "dry",
+    "maker_exchange": "binance",
+    "taker_exchange": "bithumb",
+    "maker_listener_port": 8898,
+    "taker_listener_port": 8899,
+    "max_daily_loss_krw": 20000,
+    "max_prepaid_fee_krw": 100000,
+    "hedge_slippage_bp": 50,
+    "max_unhedged_ms": 3000,
+    "hedge_unwind_ms": 10000,
+    "maker_stale_ms": 2000,
+    "taker_stale_ms": 5000,
+    "max_requests_per_10s": 100,
+    "adopt_position": false,
+    "flatten_on_shutdown": false,
+    "paper_maker_order_ms": 30,
+    "paper_maker_notice_ms": 30,
+    "paper_taker_order_ms": 65,
+    "paper_krw": 150000,
+    "timezone_minute_offset": 540
+  }
+}

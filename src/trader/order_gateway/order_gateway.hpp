@@ -2,6 +2,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "trader/order_gateway/order_gateway_dtypes.hpp"
 
@@ -52,6 +53,21 @@ class IOrderGateway {
         virtual bool place_order(const OrderPlaceInfo& info) = 0;
         virtual bool amend_order(const OrderAmendInfo& info) = 0;
         virtual bool cancel_order(const OrderCancelInfo& info) = 0;
+
+        // The rest is optional, and asynchronous like the calls above. False means this
+        // gateway has no such request.
+
+        // Cancel everything resting on `product`, whether or not we know about it. The
+        // response echoes `cid`.
+        virtual bool cancel_all(const std::string& /*product*/, uint64_t /*cid*/) {
+            return false;
+        }
+        virtual bool query_order(const OrderQueryInfo& /*info*/) { return false; }
+
+        // Called every few seconds by an owner that wants the session kept ready:
+        // Binance renews a cancel-all timer that fires if this process dies, Bithumb keeps
+        // its HTTPS connection from idling out.
+        virtual void heartbeat(const std::vector<std::string>& /*products*/) {}
 
     protected:
         void deliver(const OrderResponse& response) {

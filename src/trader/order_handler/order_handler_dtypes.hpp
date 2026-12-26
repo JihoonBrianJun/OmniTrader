@@ -61,6 +61,9 @@ struct ProductState {
     // arrives, in which case the order handler prices off mid instead.
     FairPriceState fair_price;
     int32_t position_in_lots = 0;
+    // The same position before rounding to whole lots. Fills are summed here so that
+    // ones smaller than a lot still add up instead of each rounding away.
+    double position_in_lots_exact = 0.0;
     std::map<uint64_t, OutstandingOrder> outstanding_orders;
     std::map<uint64_t, std::string> cid_to_order_no;
     std::map<std::string, uint64_t> order_no_to_cid;

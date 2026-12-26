@@ -1,0 +1,5 @@
+{
+    "rest_real": "https://api.bithumb.com",
+    "ws_public_real": "wss://ws-api.bithumb.com/websocket/v1",
+    "ws_private_real": "wss://ws-api.bithumb.com/websocket/v2/private"
+}

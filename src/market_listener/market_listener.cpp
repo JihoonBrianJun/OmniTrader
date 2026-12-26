@@ -7,6 +7,7 @@
 
 #include "market_listener/exchange/kis/kis_listener.hpp"
 #include "market_listener/exchange/binance/binance_listener.hpp"
+#include "market_listener/exchange/bithumb/bithumb_listener.hpp"
 
 
 namespace Omni::Listener {
@@ -24,6 +25,8 @@ std::unique_ptr<IExchangeListener> create_exchange_listener(
         return std::make_unique<Binance::BinanceListener>(config, logger, queue);
     } else if (config.exchange == "kis") {
         return std::make_unique<KIS::KisListener>(config, logger, queue);
+    } else if (config.exchange == "bithumb") {
+        return std::make_unique<Bithumb::BithumbListener>(config, logger, queue);
     }
     throw std::runtime_error(fmt::format("Unsupported exchange: {}", config.exchange));
 }
@@ -83,6 +86,16 @@ void MarketListener::start_tcp_server() {
     // fetch is posted onto the product-info context: the one thread already set
     // aside for the adapter's blocking calls.
     tcp_server_->set_subscribe_hook([this](const std::string& product) {
+        boost::asio::post(*product_info_io_context_, [this]() {
+            std::map<std::string, bool> statuses;
+            {
+                std::lock_guard<std::mutex> lock(venue_status_mutex_);
+                statuses = venue_status_;
+            }
+            for (const auto& [connection, opened] : statuses) {
+                broadcast_venue_status(connection, opened);
+            }
+        });
         if (!should_publish_user_state()) return;
         boost::asio::post(*product_info_io_context_, [this, product]() {
             if (!adapter_) return;
@@ -149,6 +162,9 @@ void MarketListener::start_product_info_refresh() {
                 );
             }
             schedule_product_info_refresh();
+            schedule_user_state_refresh();
+            // Kept running with both timers off: the subscribe hook posts here too.
+            auto work_guard = boost::asio::make_work_guard(*product_info_io_context_);
             product_info_io_context_->run();
         } catch (const std::exception& e) {
             LOG_WARNING(logger_, "Exception within product info thread: {}", e.what());
@@ -176,6 +192,32 @@ void MarketListener::schedule_product_info_refresh() {
         }
         schedule_product_info_refresh();
     });
+}
+
+
+void MarketListener::schedule_user_state_refresh() {
+    if (config_.user_state_refresh_sec <= 0) return;
+
+    user_state_timer_ = std::make_unique<boost::asio::steady_timer>(*product_info_io_context_);
+    user_state_timer_->expires_after(std::chrono::seconds(config_.user_state_refresh_sec));
+    user_state_timer_->async_wait([this](const boost::system::error_code ec) {
+        if (ec) return;
+        try {
+            if (adapter_) adapter_->publish_user_state();
+        } catch (const std::exception& e) {
+            LOG_WARNING(logger_, "Failed to refresh user state: {}", e.what());
+        }
+        schedule_user_state_refresh();
+    });
+}
+
+
+void MarketListener::broadcast_venue_status(const std::string& connection, bool opened) {
+    for (const auto& product : config_.products) {
+        broadcast_market_data(VenueStatusMsg{
+            .product = product, .venue_status_data = {.connection = connection, .opened = opened}
+        });
+    }
 }
 
 
@@ -268,6 +310,11 @@ void MarketListener::listen() {
                 logger_, "[{}] connecting={} opened={}",
                 ev.connection, ev.connecting, ev.opened
             );
+            {
+                std::lock_guard<std::mutex> lock(venue_status_mutex_);
+                venue_status_[ev.connection] = ev.opened;
+            }
+            broadcast_venue_status(ev.connection, ev.opened);
         },
         [&](const OrderbookMsg& msg) {
             broadcast_market_data<OrderbookMsg>(msg);

@@ -48,6 +48,9 @@ struct ListenerConfig {
     std::string domain_type = "real";    // selects real vs test endpoints
     int orderbook_levels = 20;           // top-N levels to broadcast
     long product_info_refresh_sec = 300; // re-fetch/publish product info every N s (<=0 disables)
+    // Re-publish positions, balances and resting orders every N s (<=0: only on connect and
+    // on subscribe). For a trader that checks its own count against the venue's.
+    long user_state_refresh_sec = 0;
 
     // Loop-control / logging (not consumed by the adapters but owned here so the
     // whole listener configuration is registered and populated in one place).
@@ -72,6 +75,7 @@ struct ListenerConfig {
         program.add_argument("--no-public-trade-log").flag();
         program.add_argument("--orderbook_levels").scan<'i', int>().default_value(20);
         program.add_argument("--product_info_refresh_sec").scan<'i', int64_t>().default_value(int64_t{300});
+        program.add_argument("--user_state_refresh_sec").scan<'i', int64_t>().default_value(int64_t{0});
         program.add_argument("--broadcast_host_address").default_value(std::string("0.0.0.0"));
         program.add_argument("--broadcast_port").scan<'i', int>().default_value(8888);
         program.add_argument("--domain_type").default_value(std::string("real"));
@@ -105,6 +109,7 @@ struct ListenerConfig {
         no_public_trade_log = program.get<bool>("--no-public-trade-log");
         orderbook_levels = program.get<int>("--orderbook_levels");
         product_info_refresh_sec = program.get<int64_t>("--product_info_refresh_sec");
+        user_state_refresh_sec = program.get<int64_t>("--user_state_refresh_sec");
         broadcast_host_address = program.get<std::string>("--broadcast_host_address");
         broadcast_port = static_cast<unsigned short>(program.get<int>("--broadcast_port"));
         domain_type = program.get<std::string>("--domain_type");
@@ -143,6 +148,7 @@ struct ListenerConfig {
         s.get("no_public_trade_log", no_public_trade_log);
         s.get("orderbook_levels", orderbook_levels);
         s.get("product_info_refresh_sec", product_info_refresh_sec);
+        s.get("user_state_refresh_sec", user_state_refresh_sec);
         s.get("broadcast_host_address", broadcast_host_address);
         s.get("broadcast_port", broadcast_port);
         s.get("domain_type", domain_type);

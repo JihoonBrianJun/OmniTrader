@@ -101,6 +101,9 @@ struct OutstandingOrder {
     int64_t price_in_min_ticks;
     int32_t qty_in_lots;
     bool is_bid;
+    // Filled quantity not yet taken off qty_in_lots because it is less than one lot.
+    // The order handler's bookkeeping; the strategy has no use for it.
+    double fill_carry_in_lots = 0.0;
 };
 
 

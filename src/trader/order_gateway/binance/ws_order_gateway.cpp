@@ -214,7 +214,10 @@ bool WsOrderGateway::place_order(const OG::OrderPlaceInfo& info) {
         {"newClientOrderId", std::to_string(info.cid)}
     };
     if (info.is_limit) {
-        params["timeInForce"] = "GTC";
+        // GTX is Binance's post-only: rejected (-5022) if it would take.
+        params["timeInForce"] =
+            info.time_in_force == OG::TimeInForce::post_only ? "GTX"
+            : info.time_in_force == OG::TimeInForce::ioc ? "IOC" : "GTC";
         params["price"] = rest_client_->format_price(info.product, info.price);
     }
     // Only sent when asked for: USD-M futures accepts reduceOnly in One-way mode and
@@ -227,6 +230,7 @@ bool WsOrderGateway::place_order(const OG::OrderPlaceInfo& info) {
 bool WsOrderGateway::amend_order(const OG::OrderAmendInfo& info) {
     std::map<std::string, std::string> params{
         {"symbol", info.product},
+        {"side", info.is_bid ? "BUY" : "SELL"},   // mandatory, though it cannot change
         {"orderId", info.order_no},
         {"quantity", rest_client_->format_qty(info.product, info.qty)},
         {"price", rest_client_->format_price(info.product, info.price)}

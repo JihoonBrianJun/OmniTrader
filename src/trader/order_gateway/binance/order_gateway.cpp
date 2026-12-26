@@ -9,11 +9,16 @@ namespace Omni::Binance {
 
 namespace OG = Omni::OrderGateway;
 
+// How long the venue waits without a heartbeat before it cancels our orders itself. Has to
+// outlast a few missed heartbeats, and is the longest a quote can outlive this process.
+static constexpr long CANCEL_COUNTDOWN_MS = 30000;
+
 
 BinanceOrderGateway::BinanceOrderGateway(
     const Omni::Trader::TraderConfig& config, quill::Logger* logger
 )
-:   logger_(logger)
+:   logger_(logger),
+    safety_runner_(logger, "binance rest safety")
 {
     const auto& domain_type = config.domain_type;
     auto rest_domain = get_endpoint("rest", domain_type).second;
@@ -22,7 +27,7 @@ BinanceOrderGateway::BinanceOrderGateway(
 
     // Still needed with orders going out over the socket: it holds the exchange's
     // per-product filters and does the price/qty formatting the WS request needs.
-    rest_client_ = std::make_shared<BinanceRestClient>(logger_, rest_domain);
+    rest_client_ = std::make_shared<BinanceRestClient>(logger_, rest_domain, signer);
     rest_client_->load();
 
     // Fail at startup rather than at the first order. With no REST fallback left,
@@ -41,6 +46,12 @@ BinanceOrderGateway::BinanceOrderGateway(
     ws_gateway_ = std::make_unique<WsOrderGateway>(
         logger_, ws_api_domain, signer, rest_client_
     );
+}
+
+
+BinanceOrderGateway::~BinanceOrderGateway() {
+    // The queued requests use the members above.
+    safety_runner_.drain();
 }
 
 
@@ -89,6 +100,29 @@ bool BinanceOrderGateway::amend_order(const OG::OrderAmendInfo& info) {
 bool BinanceOrderGateway::cancel_order(const OG::OrderCancelInfo& info) {
     if (ws_gateway_->cancel_order(info)) return true;
     return report_not_sent(info.cid, "cancel");
+}
+
+
+bool BinanceOrderGateway::cancel_all(const std::string& product, uint64_t cid) {
+    return safety_runner_.post([this, product, cid]() {
+        auto reply = rest_client_->cancel_all_orders(product);
+        OG::OrderResponse response;
+        response.cid = cid;
+        response.success = reply.success;
+        if (!reply.success) response.msg = reply.error_msg + reply.body;
+        deliver(response);
+    });
+}
+
+
+void BinanceOrderGateway::heartbeat(const std::vector<std::string>& products) {
+    // A backlog means the venue is not answering; one more request would not help.
+    if (safety_runner_.pending() > 0) return;
+    for (const auto& product : products) {
+        safety_runner_.post([this, product]() {
+            rest_client_->arm_cancel_countdown(product, CANCEL_COUNTDOWN_MS);
+        });
+    }
 }
 
 } // namespace Omni::Binance

@@ -2,6 +2,7 @@
 #include <memory>
 #include <quill/Logger.h>
 
+#include "utils/task_runner.hpp"
 #include "trader/trader_dtypes.hpp"
 #include "trader/order_gateway/order_gateway.hpp"
 #include "trader/order_gateway/binance/ws_order_gateway.hpp"
@@ -26,6 +27,7 @@ namespace Omni::Binance {
 class BinanceOrderGateway : public Omni::OrderGateway::IOrderGateway {
     public:
         BinanceOrderGateway(const Omni::Trader::TraderConfig& config, quill::Logger* logger);
+        ~BinanceOrderGateway() override;
 
         // Kept on this object as well as forwarded, so the failure replies this class
         // synthesizes for un-sendable requests reach the same trader sink.
@@ -41,10 +43,16 @@ class BinanceOrderGateway : public Omni::OrderGateway::IOrderGateway {
         bool amend_order(const Omni::OrderGateway::OrderAmendInfo& info) override;
         bool cancel_order(const Omni::OrderGateway::OrderCancelInfo& info) override;
 
+        // Over REST, on a thread of its own: these are the safety net for when the order
+        // session is the thing that is broken, and none of them is on the order path.
+        bool cancel_all(const std::string& product, uint64_t cid) override;
+        void heartbeat(const std::vector<std::string>& products) override;
+
     private:
         quill::Logger* logger_;
         std::shared_ptr<BinanceRestClient> rest_client_;
         std::unique_ptr<WsOrderGateway> ws_gateway_;
+        Omni::SerialTaskRunner safety_runner_;
 
         // Report a request that never left as a failed response. Without it the
         // trader would hold the order in its response-waiting set until the timeout,

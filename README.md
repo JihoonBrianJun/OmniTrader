@@ -2,10 +2,11 @@
 
 Generic, multi-exchange market-listener / trader framework in C++23, generalized
 from `kis_cpp`. The exchange-agnostic core lives under the `Omni::` namespace;
-exchange adapters live under `Omni::<Exchange>::` (`Omni::Binance::`, `Omni::KIS::`)
+exchange adapters live under `Omni::<Exchange>::` (`Omni::Binance::`, `Omni::KIS::`,
+`Omni::Bithumb::`)
 and are extendible to new exchanges.
 
-Three executables:
+Four executables:
 
 - **listener** — connects to an exchange's market data (and, where applicable,
   user-data) feeds, normalizes everything into a common message model, CSV-logs
@@ -19,6 +20,9 @@ Three executables:
   market/execution/position data, runs a strategy, and places/amends/cancels via
   an exchange order gateway. It takes top-of-book from the listener and fair price
   from the pricer, on a second, independent link.
+- **cross_trader** — trades one coin across two venues: post-only quotes on one, every
+  fill hedged at once on the other. Connects to a listener per venue. See
+  [Run (Binance perp maker, Bithumb taker)](#run-binance-perp-maker-bithumb-taker).
 
 ## Architecture
 
@@ -41,7 +45,7 @@ exchange feeds → │ IExchangeListener adapter         │ → normalized even
                  │   Strategy.make_decision           │
                  │   → IOrderGateway                  │ → exchange orders
                  │   (Binance: WS-API + REST fallback;
-                 │    KIS: REST)                     │
+                 │    KIS, Bithumb: REST)            │
                  └───────────────────────────────────┘
 ```
 
@@ -141,7 +145,7 @@ one type carrying a source tag — so a consumer holding both dispatches them by
 ## Build
 
 ```bash
-bash build.sh    # conan install + cmake + build  → build/listener, build/pricer, build/trader
+bash build.sh    # conan install + cmake + build  → build/{listener,pricer,trader,cross_trader}
 ```
 
 Requires conan and cmake. Dependencies (boost, fmt, quill, nlohmann_json, glaze,
@@ -285,7 +289,8 @@ sources data per symbol:
   from `positionRisk` on (re)connect.
 - `asset` — no book/stream; the wallet balance is fetched (`/fapi/v2/balance`) and
   broadcast as a `position` feed keyed by the asset symbol (e.g. `USDT`).
-- `spot` — plumbed but not implemented; logs a warning and is skipped.
+- `spot` — implemented for Bithumb (see [Run (Bithumb spot)](#run-bithumb-spot)). On
+  Binance it is plumbed but not implemented; it logs a warning and is skipped.
 
 Positions and balances now share one subscription-based `position` feed (an asset
 balance is just a position keyed by the asset symbol).
@@ -412,8 +417,9 @@ wire. `IOrderGateway::set_product_grid` is a defaulted no-op, so a gateway that 
 not format against a per-product grid (KIS) ignores it.
 
 A product with no `product_info` (KIS, or the window before the first message)
-simply stays on the global grid, which is the correct behaviour for a venue whose
-tick is a function of price rather than a per-product constant.
+simply stays on the global grid. For a venue whose tick is a function of price rather
+than a per-product constant, `get_tick_func` ([tick_configs.cpp](src/utils/tick_configs.cpp))
+supplies the schedule instead, and orders are snapped onto that.
 
 ### Product info is the listener's to own
 
@@ -433,6 +439,7 @@ with nothing to publish says so by not overriding it:
 |---|---|---|
 | Binance | yes — `exchangeInfo` filters | per-product tick/step size, and a filter can change |
 | KIS | no — inherits the no-op | tick size is a function of price, not a product constant |
+| Bithumb | no — inherits the no-op | same; the schedule is in [tick_configs.cpp](src/utils/tick_configs.cpp) |
 
 ### With the pricer
 
@@ -475,6 +482,45 @@ build/trader   config/kis/trader0.json config/kis/market0.json config/kis/strate
 KIS has no spot/futures/asset distinction, so the `:category` suffix is unnecessary
 (symbols default to `futures`); positions are derived from execution deltas.
 
+## Run (Bithumb spot)
+
+```bash
+# account/bithumb/auth_keys.json: {"key": "<access key>", "secret": "<secret key>"}
+build/listener config/bithumb/listener0.json
+build/pricer   config/bithumb/pricer0.json      # optional; MID by default
+build/trader   config/bithumb/trader0.json config/bithumb/market0.json \
+               config/bithumb/strategy0.json
+```
+
+**There is no test environment.** Every run with credentials is live. Without them the
+listener still serves market data, and the trader refuses to start.
+
+Products are written `KRW-BTC:spot`, plus `BTC:asset` / `KRW:asset` for balances. Only
+KRW markets are supported. The `_dollar` strategy fields are in the quote currency, so
+here they are KRW.
+
+**Position is this run's net fills, not the coin balance.** It starts at zero, so the
+shutdown flatten unwinds what this run traded and never sells coins the account already
+held. The cost is that inventory left behind by a crash is not remembered. With
+`short_sell_unable` on (the default in `market0.json`) the trader only sells what it has
+bought; turn it off to also quote out of coins already in the account.
+
+Because of that, one lost or repeated fill would leave the position wrong for good. The
+listener's [OrderTracker](src/market_listener/exchange/bithumb/order_tracker.hpp) reports
+each order's fills by cumulative quantity, and reconciles against REST whenever the
+private socket reconnects. Two limits:
+
+- It covers a dropped socket, not a restarted listener: a new listener takes the account
+  as it finds it. **If the listener restarts mid-session, restart the trader too.**
+- While the private socket is down the trader keeps quoting on the last position it was
+  told, and can exceed its limit by whatever fills in the meantime.
+
+Orders go over REST; the venue has no order amend. A shutdown buy-back is sent as an
+immediate-or-cancel limit up to 1% through the ask, because Bithumb's own market buy takes
+an amount of KRW rather than a quantity. The KRW tick schedule is not in Bithumb's API
+docs and was inferred from its live books, so repeated `invalid_price` rejections mean it
+has changed.
+
 ## Status / scope
 
 - Binance USDⓈ-M: market WS (bookTicker / diff depth + REST snapshot resync /
@@ -483,6 +529,9 @@ KIS has no spot/futures/asset distinction, so the `:category` suffix is unnecess
   REST fallback (HMAC-SHA256 signing).
 - KIS: korean_derivatives market listener and korean_stock REST order gateway,
   ported onto the generic interfaces.
+- Bithumb: KRW spot market WS (orderbook / trade), private WS (myOrder / myAsset) with
+  REST reconciliation, and a REST order gateway (JWT signing). Exercised against the live
+  public feed and a mock of the private API, **not yet with real orders**.
 - Pricer: `MID`/`VWAP`/`FACTOR` fair price over the listener's L1, served to traders
   on its own TCP server, with a `Microprice` factor behind `FACTOR`. `MarketState`
   already carries the latest trade print, so trade-flow factors can be added without
@@ -496,3 +545,65 @@ untested against KIS. It also holds no persistence: fair prices are computed fro
 state only, with no warm start after a restart, and are not written to disk for the
 backtest to replay. Link loss is detected from the socket, so a half-open connection
 (no data, no FIN) would not trip the staleness guards; that needs a heartbeat.
+
+## Run (Binance perp maker, Bithumb taker)
+
+```bash
+./cross.sh start dry     # live prices, no order leaves the process
+./cross.sh status
+./cross.sh log
+./cross.sh stop          # pulls the quotes, finishes the hedges, keeps the position
+./cross.sh start live    # real orders; asks first
+```
+
+`cross.sh` runs two listeners and the [cross trader](src/cross_trader/). The strategy is the
+one in `binance-research/xvbt`: fair is an EWMA of ln(Bithumb mid / Binance mid); quote
+Binance `x_bp` past it to open and `e_bp` past it the other way to close.
+
+| file | what |
+|---|---|
+| `config/cross/listener_{binance,bithumb}.json` | one listener per venue; add a pair's products to both |
+| `config/cross/trader_{dry,live}.json` | links, limits, and the dry run's assumed latencies |
+| `config/cross/strategy0.json` | fees and the pairs, with `x_bp`, `e_bp`, `half_life_sec`, `unit_krw` |
+
+**Position range.** `min_units`, `max_units` and `center_units` are in perp units, and the perp
+never goes above zero because spot cannot be sold short. `-1, 0, 0` starts flat and needs only
+KRW and margin. `-2, 0, -1` holds one hedged unit of coins and trades one unit either way; it
+builds that unit itself.
+
+**Fees and the rebate.** `taker_fee_bp` is charged on every hedge, `taker_rebate_bp` is the part
+the venue pays back later. The limits and the headline P&L use the net; the account pays the
+gross. Trading stops when `rebate_volume_cap_krw` is reached. Bithumb holds
+`taker_reserve_fee_bp` of a buy when it accepts it (its default 25 bp, also with the 4 bp discount),
+so quotes are sized to leave that much cash free. The fee is computed from these settings, not read
+from the venue: if the discount lapses, change `taker_fee_bp`.
+
+**The account.** The trader owns its symbol on Binance: it cancels every open order there when it
+starts, and takes the whole position as its own. One-way mode only. Coins that were on Bithumb
+before it started, or that arrive from outside later, are left alone.
+
+### When something goes wrong
+
+The hedger works on the position, not on events: what it trades is always what the two legs
+leave open less what is already on its way, so a fill found out about late is closed like any
+other.
+
+| what | what it does |
+|---|---|
+| a book goes quiet, a listener or one of its sockets drops | pulls the quotes until it is back |
+| unhedged for `max_unhedged_ms` | pulls the quotes, keeps hedging |
+| Bithumb refuses hedges, or is silent, for `hedge_unwind_ms` | closes the open part on Binance at market, halts |
+| a hedge's reply never comes | asks for the order, then for the balance; never sends it again blind |
+| an order's reply never comes | cancels everything on the symbol over REST |
+| a fill is never reported | the account snapshot shows it (every 30 s, `user_state_refresh_sec`); hedged once a second one agrees |
+| this process dies | Binance cancels its orders 30 s after the last heartbeat (`countdownCancelAll`) |
+| `max_daily_loss_krw`, `max_prepaid_fee_krw` | halts |
+
+Halted means no quotes and still hedging; it stays that way until restarted. The position record
+is `logs/cross/<name>/<mode>/state.json`. On a restart the trader compares it with both accounts
+and hedges a small difference; on a big one it refuses to start until you have looked and set
+`adopt_position`.
+
+`status.json` next to it is rewritten every second, for monitoring
+([TelegramPnL](../TelegramPnL) reads it). `logs/cross/fills/<name>/<mode>/` and `logs/cross/hedges/...` hold one csv row per
+maker fill and per hedge, with the hedge's latency and slippage.

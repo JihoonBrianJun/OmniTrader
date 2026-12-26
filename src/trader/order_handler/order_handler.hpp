@@ -15,6 +15,7 @@
 #include <boost/asio/steady_timer.hpp>
 
 #include "loggers/csv_logger.hpp"
+#include "utils/tick_configs.hpp"
 #include "trader/trader_dtypes.hpp"
 #include "trader/price_dtypes.hpp"
 #include "trader/strategy/base_strategy.hpp"
@@ -32,9 +33,14 @@ namespace Omni::Trader {
 // Returns false if the quantity rounds away to nothing on that grid, meaning there
 // is no order left to send.
 //
+// `tick_func` supplies the price increment on a venue where it is a function of price
+// (Bithumb), which publishes no product_info; it wins where it exists, as it does in
+// the strategy.
+//
 // Free rather than a member: it reads no handler state, only its arguments.
 bool snap_to_product_grid(
-    const Omni::ProductInfoData& info, bool is_bid, double& price, double& qty
+    const Omni::ProductInfoData& info, bool is_bid, double& price, double& qty,
+    Omni::TickFunc tick_func = nullptr
 );
 
 // The quantity half of the above, on its own. A market order carries no price but

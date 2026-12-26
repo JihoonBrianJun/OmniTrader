@@ -1,0 +1,18 @@
+{
+  "listener_config": {
+    "name": "cross",
+    "exchange": "binance",
+    "market_type": "derivatives",
+    "domain_type": "real",
+    "products": ["BTCUSDC:futures", "USDC:asset"],
+    "orderbook_levels": 5,
+    "product_info_refresh_sec": 300,
+    "user_state_refresh_sec": 30,
+    "broadcast_host_address": "127.0.0.1",
+    "broadcast_port": 8898,
+    "no_orderbook_log": true,
+    "no_public_trade_log": true,
+    "timezone_minute_offset": 540,
+    "log_path": "logs/listener/listener_binance.log"
+  }
+}

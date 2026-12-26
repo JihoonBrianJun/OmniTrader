@@ -77,12 +77,17 @@ struct OrderTradeUpdateOrder {
     std::string c = "";   // client order id (cid)
     std::string S = "";   // side: BUY / SELL
     std::string x = "";   // execution type: NEW / CANCELED / EXPIRED / TRADE / ..
+    std::string X = "";   // order status: NEW / PARTIALLY_FILLED / FILLED / ..
     long i = 0;           // order id
     std::string p = "";   // original price
     std::string q = "";   // original qty
     std::string z = "";   // cumulative filled qty
     std::string L = "";   // last filled price
     std::string l = "";   // last filled qty
+    std::string n = "";   // commission of this fill; absent when there is none
+    std::string N = "";   // commission asset
+    bool m = false;       // this fill was the maker side
+    long T = 0;           // trade time (venue epoch ms)
 };
 struct OrderTradeUpdate {
     OrderTradeUpdateOrder o = {};
@@ -92,12 +97,14 @@ struct OrderTradeUpdate {
 struct AccountBalance {
     std::string a = "";   // asset symbol
     std::string wb = "";  // wallet balance
+    std::string bc = "";  // balance change, except trade P&L and commission
 };
 struct AccountPosition {
     std::string s = "";   // symbol
     std::string pa = "";  // signed position amount
 };
 struct AccountUpdateData {
+    std::string m = "";   // reason: ORDER / FUNDING_FEE / DEPOSIT / ...
     std::vector<AccountBalance> B = {};
     std::vector<AccountPosition> P = {};
 };

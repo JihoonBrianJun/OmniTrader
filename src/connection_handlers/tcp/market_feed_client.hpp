@@ -22,12 +22,16 @@ namespace Omni::Connection {
 // ListenerStatusUpdate / ListenerSubscribeUpdate / MarketDataResponse works, so the
 // trader and the pricer share one implementation without this layer having to know
 // about either of them.
-template <typename TaskT>
+//
+// QueueT only has to offer enqueue(). A consumer with one listener link uses the plain
+// queue; one with several (the cross trader) passes a queue that tags each task with the
+// link it came from.
+template <typename TaskT, typename QueueT = moodycamel::BlockingConcurrentQueue<TaskT>>
 class MarketFeedClient : public TcpClientBase {
     public:
         MarketFeedClient(
             quill::Logger* logger,
-            moodycamel::BlockingConcurrentQueue<TaskT>* task_queue,
+            QueueT* task_queue,
             std::string address,
             unsigned short port
         )
@@ -70,6 +74,9 @@ class MarketFeedClient : public TcpClientBase {
             } else if (feed == "product_info") {
                 emit<ProductInfoMsg>(line, feed, MarketDataResponse::ProductInfo,
                     [](const ProductInfoMsg& msg) { return msg.product_info_data; });
+            } else if (feed == "venue_status") {
+                emit<VenueStatusMsg>(line, feed, MarketDataResponse::VenueStatus,
+                    [](const VenueStatusMsg& msg) { return msg.venue_status_data; });
             } else {
                 LOG_WARNING(logger_, "Unhandled feed '{}' on the listener link", feed);
             }
@@ -95,7 +102,7 @@ class MarketFeedClient : public TcpClientBase {
             });
         }
 
-        moodycamel::BlockingConcurrentQueue<TaskT>* task_queue_;
+        QueueT* task_queue_;
 };
 
 } // namespace Omni::Connection

@@ -30,4 +30,22 @@ class HmacSha256Signer : public ISigner {
         std::string secret_key_;
 };
 
+// HS256 JWT carrying a SHA-512 hash of the request's parameters (the Bithumb scheme,
+// which Upbit shares). `sign` takes the request's query string -- empty for a request
+// with no parameters -- and returns the complete token for "Authorization: Bearer".
+//
+// Every call mints a fresh nonce and timestamp, so a token is good for one request and
+// must not be cached.
+class JwtHs256Signer : public ISigner {
+    public:
+        JwtHs256Signer(std::string api_key, std::string secret_key);
+
+        std::string sign(const std::string& payload) const override;
+        std::string api_key() const override { return api_key_; }
+
+    private:
+        std::string api_key_;
+        std::string secret_key_;
+};
+
 } // namespace Omni::Config

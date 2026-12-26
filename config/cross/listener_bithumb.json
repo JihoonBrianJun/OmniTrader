@@ -1,0 +1,17 @@
+{
+  "listener_config": {
+    "name": "cross",
+    "exchange": "bithumb",
+    "market_type": "spot",
+    "domain_type": "real",
+    "products": ["KRW-BTC:spot", "BTC:asset", "KRW:asset"],
+    "orderbook_levels": 15,
+    "user_state_refresh_sec": 30,
+    "broadcast_host_address": "127.0.0.1",
+    "broadcast_port": 8899,
+    "no_orderbook_log": true,
+    "no_public_trade_log": true,
+    "timezone_minute_offset": 540,
+    "log_path": "logs/listener/listener_bithumb.log"
+  }
+}

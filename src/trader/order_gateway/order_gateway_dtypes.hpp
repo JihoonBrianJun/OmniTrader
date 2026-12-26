@@ -10,6 +10,11 @@ namespace Omni::OrderGateway {
 // client-order-id, and echoed back on the (async) response so the trader can
 // correlate the reply to the order.
 
+// How long a limit order may work. `post_only` must never take: the venue rejects it if
+// it would trade on arrival. `ioc` fills what it can at once and drops the rest. A gateway
+// reports a request it cannot express as not sent, rather than sending something else.
+enum class TimeInForce { gtc, ioc, post_only };
+
 struct OrderPlaceInfo {
     bool is_limit;
     bool is_bid;
@@ -23,10 +28,17 @@ struct OrderPlaceInfo {
     // a close into a fresh position the other way. Ignored by venues that have no
     // such concept (KIS cash equities).
     bool reduce_only = false;
+    // Market orders only: the touch this order is expected to trade against (best ask
+    // for a buy, best bid for a sell), 0 when there is no book. A market order carries
+    // no `price`, but a venue that sizes market buys in quote currency (Bithumb) cannot
+    // turn `qty` into a request without one. Other gateways ignore it.
+    double ref_price = 0.0;
+    TimeInForce time_in_force = TimeInForce::gtc;   // limit orders only
 };
 
 struct OrderAmendInfo {
     std::string order_no;
+    bool is_bid = false;       // the resting order's side; Binance requires it
     bool amend_all = false;
     bool is_limit = true;
     double price = 0.0;
@@ -40,6 +52,14 @@ struct OrderCancelInfo {
     bool cancel_all = true;
     bool is_limit = true;
     double qty = 0.0;
+    std::string product = "";
+    uint64_t cid = 0;
+};
+
+// Ask the venue where one order stands. The answer comes back through the response sink
+// with `executed_qty` set.
+struct OrderQueryInfo {
+    std::string order_no;
     std::string product = "";
     uint64_t cid = 0;
 };
@@ -67,6 +87,14 @@ struct OrderResponse {
     // set for good and is re-cancelled on every decision, which is what turned a
     // silent user-data feed into tens of thousands of rejected cancels.
     bool order_gone = false;
+    // The request may or may not have reached the venue: it timed out, or the connection
+    // broke under it. Such an order can still turn out to be live or filled, so it must
+    // not be read as "nothing happened".
+    bool outcome_unknown = false;
+    // Answers to query_order only: the order's cumulative fill, and whether it is done.
+    std::optional<double> executed_qty = std::nullopt;
+    std::optional<double> executed_value = std::nullopt;   // quote currency
+    bool order_closed = false;
 };
 
 } // namespace Omni::OrderGateway

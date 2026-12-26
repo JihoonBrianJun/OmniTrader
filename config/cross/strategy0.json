@@ -1,0 +1,26 @@
+{
+  "cross_params": {
+    "taker_fee_bp": 4.0,
+    "taker_rebate_bp": 4.0,
+    "taker_reserve_fee_bp": 25.0,
+    "rebate_volume_cap_krw": 100000000000,
+    "maker_fee_bp": 0.0,
+    "requote_bp": 0.5,
+    "min_requote_ms": 100,
+    "pairs": [
+      {
+        "maker_product": "BTCUSDC",
+        "taker_product": "KRW-BTC",
+        "coin": "BTC",
+        "maker_quote_asset": "USDC",
+        "unit_krw": 140000,
+        "min_units": -1,
+        "max_units": 0,
+        "center_units": 0,
+        "x_bp": 8.0,
+        "e_bp": -6.0,
+        "half_life_sec": 60
+      }
+    ]
+  }
+}

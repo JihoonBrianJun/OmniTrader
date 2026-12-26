@@ -37,19 +37,26 @@ BinanceRestClient::BinanceRestClient(
 }
 
 
-std::string BinanceRestClient::signed_get(const std::string& path, const std::string& extra_params) {
-    if (!signer_) {
-        LOG_WARNING(logger_, "No signer configured for signed request {}", path);
-        return "";
-    }
+Omni::Connection::RestResponse BinanceRestClient::signed_request(
+    const std::string& method, const std::string& path, const std::string& extra_params
+) {
+    if (!signer_) return {.success = false, .error_msg = "no signer configured"};
     std::string params = fmt::format(
         "timestamp={}&recvWindow={}", get_curr_tstamp_ms(), DEFAULT_RECV_WINDOW
     );
     if (!extra_params.empty()) params = extra_params + "&" + params;
 
     auto url = fmt::format("{}{}?{}", rest_domain_, path, sign_query(*signer_, params));
-    auto client = std::make_shared<Omni::Connection::RestClient>(logger_);
-    auto response = client->get(url, auth_header(*signer_));
+    Omni::Connection::RestClient client(logger_);
+    client.set_timeout_sec(10);
+    if (method == "POST") return client.post(url, "", auth_header(*signer_));
+    if (method == "DELETE") return client.del(url, auth_header(*signer_));
+    return client.get(url, auth_header(*signer_));
+}
+
+
+std::string BinanceRestClient::signed_get(const std::string& path, const std::string& extra_params) {
+    auto response = signed_request("GET", path, extra_params);
     if (!response.success || response.status_code != 200) {
         LOG_WARNING(
             logger_, "Signed GET {} failed: {} {} {}",
@@ -84,6 +91,8 @@ void BinanceRestClient::load() {
                     f.tick_size = std::stod(filt.at("tickSize").get<std::string>());
                 } else if (type == "LOT_SIZE") {
                     f.step_size = std::stod(filt.at("stepSize").get<std::string>());
+                } else if (type == "MIN_NOTIONAL") {
+                    f.min_notional = std::stod(filt.value("notional", std::string("0")));
                 }
             }
             f.price_precision = precision_from_step(f.tick_size);
@@ -194,10 +203,37 @@ DepthSnapshot BinanceRestClient::fetch_depth(const std::string& product, int lim
 }
 
 
-std::vector<Omni::PositionMsg> BinanceRestClient::fetch_positions() {
+Omni::Connection::RestResponse BinanceRestClient::cancel_all_orders(const std::string& product) {
+    auto response = signed_request("DELETE", "/fapi/v1/allOpenOrders", "symbol=" + product);
+    response.success = response.success && response.status_code == 200;
+    if (!response.success) {
+        LOG_WARNING(
+            logger_, "Cancel-all for {} failed: {} {} {}",
+            product, response.error_msg, response.status_code, response.body
+        );
+    }
+    return response;
+}
+
+
+bool BinanceRestClient::arm_cancel_countdown(const std::string& product, long countdown_ms) {
+    auto response = signed_request(
+        "POST", "/fapi/v1/countdownCancelAll",
+        fmt::format("symbol={}&countdownTime={}", product, countdown_ms)
+    );
+    if (response.success && response.status_code == 200) return true;
+    LOG_WARNING(
+        logger_, "Arming the cancel countdown for {} failed: {} {} {}",
+        product, response.error_msg, response.status_code, response.body
+    );
+    return false;
+}
+
+
+std::optional<std::vector<Omni::PositionMsg>> BinanceRestClient::fetch_positions() {
     std::vector<Omni::PositionMsg> positions;
     auto body = signed_get("/fapi/v2/positionRisk");
-    if (body.empty()) return positions;
+    if (body.empty()) return std::nullopt;
 
     try {
         auto j = nlohmann::json::parse(body);
@@ -211,6 +247,7 @@ std::vector<Omni::PositionMsg> BinanceRestClient::fetch_positions() {
         }
     } catch (const std::exception& e) {
         LOG_WARNING(logger_, "Failed to parse positionRisk: {}", e.what());
+        return std::nullopt;
     }
     return positions;
 }
